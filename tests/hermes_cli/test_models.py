@@ -58,6 +58,9 @@ class TestOpenRouterModels:
         """Sanity check that the models list hasn't been accidentally truncated."""
         assert len(OPENROUTER_MODELS) >= 5
 
+    def test_snapshot_includes_gpt_5_5(self):
+        assert ("openai/gpt-5.5", "") in OPENROUTER_MODELS
+
 
 class TestFetchOpenRouterModels:
     def test_live_fetch_recomputes_free_tags(self, monkeypatch):
