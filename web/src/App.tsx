@@ -1,4 +1,11 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type ComponentType,
+  type ReactNode,
+} from "react";
 import { Routes, Route, NavLink, Navigate, useNavigate } from "react-router-dom";
 import {
   Activity,
@@ -45,8 +52,24 @@ import SkillsPage from "@/pages/SkillsPage";
 import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { ThemeSwitcher } from "@/components/ThemeSwitcher";
 import { useI18n } from "@/i18n";
-import { usePlugins } from "@/plugins";
-import type { RegisteredPlugin } from "@/plugins";
+import { PluginPage, usePlugins } from "@/plugins";
+import type { PluginManifest } from "@/plugins";
+
+function RootRedirect() {
+  return <Navigate to="/sessions" replace />;
+}
+
+/** Built-in route → page component. Used for routing and for plugin `tab.path` / `tab.override` resolution. */
+const BUILTIN_ROUTES: Record<string, ComponentType> = {
+  "/": RootRedirect,
+  "/sessions": SessionsPage,
+  "/analytics": AnalyticsPage,
+  "/logs": LogsPage,
+  "/cron": CronPage,
+  "/skills": SkillsPage,
+  "/config": ConfigPage,
+  "/env": EnvPage,
+};
 
 const BUILTIN_NAV: NavItem[] = [
   {
@@ -99,13 +122,13 @@ function resolveIcon(
   return ICON_MAP[name] ?? Puzzle;
 }
 
-function buildNavItems(
-  builtIn: NavItem[],
-  plugins: RegisteredPlugin[],
-): NavItem[] {
+function buildNavItems(builtIn: NavItem[], manifests: PluginManifest[]): NavItem[] {
   const items = [...builtIn];
 
-  for (const { manifest } of plugins) {
+  for (const manifest of manifests) {
+    if (manifest.tab.override) continue;
+    if (manifest.tab.hidden) continue;
+
     const pluginItem: NavItem = {
       path: manifest.tab.path,
       label: manifest.label,
@@ -131,25 +154,76 @@ function buildNavItems(
   return items;
 }
 
+function buildRoutes(manifests: PluginManifest[]): Array<{
+  key: string;
+  path: string;
+  element: ReactNode;
+}> {
+  const byOverride = new Map<string, PluginManifest>();
+  const addons: PluginManifest[] = [];
+
+  for (const m of manifests) {
+    if (m.tab.override) {
+      byOverride.set(m.tab.override, m);
+    } else {
+      addons.push(m);
+    }
+  }
+
+  const routes: Array<{
+    key: string;
+    path: string;
+    element: ReactNode;
+  }> = [];
+
+  for (const [path, Component] of Object.entries(BUILTIN_ROUTES)) {
+    const om = byOverride.get(path);
+    if (om) {
+      routes.push({
+        key: `override:${om.name}`,
+        path,
+        element: <PluginPage name={om.name} />,
+      });
+    } else {
+      routes.push({ key: `builtin:${path}`, path, element: <Component /> });
+    }
+  }
+
+  for (const m of addons) {
+    if (BUILTIN_ROUTES[m.tab.path]) continue;
+    routes.push({
+      key: `plugin:${m.name}`,
+      path: m.tab.path,
+      element: <PluginPage name={m.name} />,
+    });
+  }
+
+  return routes;
+}
+
 export default function App() {
   const { t } = useI18n();
-  const { plugins } = usePlugins();
+  const { manifests } = usePlugins();
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const closeMobile = useCallback(() => setMobileOpen(false), []);
 
+  const routes = useMemo(() => buildRoutes(manifests), [manifests]);
+
   const navItems = useMemo(
-    () => buildNavItems(BUILTIN_NAV, plugins),
-    [plugins],
+    () => buildNavItems(BUILTIN_NAV, manifests),
+    [manifests],
   );
 
   const pluginTabMeta = useMemo(
     () =>
-      plugins.map((p) => ({
-        path: p.manifest.tab.path,
-        label: p.manifest.label,
-      })),
-    [plugins],
+      manifests
+        .filter((m) => !m.tab.hidden)
+        .map((m) => ({
+          path: m.tab.override ?? m.tab.path,
+          label: m.label,
+        })),
+    [manifests],
   );
 
   // Close on Escape and lock body scroll while the drawer is open on mobile.
@@ -359,26 +433,9 @@ export default function App() {
           >
             <div className="w-full min-w-0">
               <Routes>
-                <Route
-                  path="/"
-                  element={<Navigate to="/sessions" replace />}
-                />
-                <Route path="/sessions" element={<SessionsPage />} />
-                <Route path="/analytics" element={<AnalyticsPage />} />
-                <Route path="/logs" element={<LogsPage />} />
-                <Route path="/cron" element={<CronPage />} />
-                <Route path="/skills" element={<SkillsPage />} />
-                <Route path="/config" element={<ConfigPage />} />
-                <Route path="/env" element={<EnvPage />} />
-
-                {plugins.map(({ manifest, component: PluginComponent }) => (
-                  <Route
-                    key={manifest.name}
-                    path={manifest.tab.path}
-                    element={<PluginComponent />}
-                  />
+                {routes.map(({ key, path, element }) => (
+                  <Route key={key} path={path} element={element} />
                 ))}
-
                 <Route path="*" element={<Navigate to="/sessions" replace />} />
               </Routes>
             </div>

@@ -44,6 +44,8 @@ export interface Translations {
     expand: string;
     general: string;
     messaging: string;
+    pluginLoadFailed: string;
+    pluginNotRegistered: string;
   };
 
   // ── App shell ──
